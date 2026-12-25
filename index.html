@@ -2,11 +2,16 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>5-Storey Building</title>
 <style>
   body{margin:0;overflow:hidden}
   button{position:fixed;left:12px;padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
+  body, canvas{ touch-action: none; -webkit-user-select: none; user-select: none;}
+  @media(max-width: 600px){
+    button { padding: 8px 10px; font-size: 13px;}
+    #panel { width: 130px !important; top: auto !important; bottom: 64px; font-size: 12px !important;}
+  }
 </style>
 <script type="importmap">
 {"imports":{
@@ -24,6 +29,15 @@
 <button id="shot" style="top:252px">Screenshot</button>
 <button id="sv" style="top:300px">Save view</button>
 <button id="ld" style="top:348px">Load view</button>
+<button id="ms" style="top:396px">Measure</button>
+<div style="position:fixed;bottom:12px;left:12px;display:flex;gap:8px;">
+  <button style="position:static" data-v="0, 32, 0.01">Top</button>
+  <button style="position:static" data-v="0, 6, 22">Front</button>
+  <button style="position:static" data-v="22, 6, 0">Side</button>
+</div>
+<div id="panel" style="position:fixed;top:12px;right:12px;width:190px;padding:12px;border-radius:10px;background:rgba(0,0,0,.6);color:#fff;font:14px sans-serif">Tap a floor</div>
+<button id="menu" style="top: auto; bottom: 12px; right: 12px;">Menu</button>
+
 
 <script type="module">
 import * as THREE from "three";
@@ -34,7 +48,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9ec9ff);
 const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 400);
 cam.position.set(14, 10, 18);
-const r = new THREE.WebGLRenderer({ antialias: true });
+const mobile = innerWidth < 700 || /Mobi|Android/i.test(navigator.userAgent);
+const r = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference:"high-performance"});
 r.setSize(innerWidth, innerHeight);
 r.shadowMap.enabled = true;
 document.body.appendChild(r.domElement);
@@ -89,36 +104,30 @@ for (let i = 0; i < FLOORS; i++) {
   g.userData.baseY = i * H;
   g.position.y = g.userData.baseY;
 
-  g.add(box(W, H - 0.25, D, wallMat, 0, (H - 0.25) / 2, 0));       // walls
-  g.add(box(W + 0.4, 0.25, D + 0.4, slabMat, 0, H - 0.125, 0));    // slab
+  g.add(box(W, H - 0.25, D, wallMat, 0, (H - 0.25) / 2, 0));
+  g.add(box(W + 0.4, 0.25, D + 0.4, slabMat, 0, H - 0.125, 0));
 
-  // windows front and back
   [-2.8, -0.93, 0.93, 2.8].forEach((x) => {
     if (!(i === 0 && Math.abs(x) < 1.5)) g.add(box(1.1, 1.3, 0.1, glassMat, x, 1.6, D / 2 + 0.03));
     g.add(box(1.1, 1.3, 0.1, glassMat, x, 1.6, -D / 2 - 0.03));
   });
-  // windows on the sides
   [-1, 1].forEach((z) => {
     g.add(box(0.1, 1.3, 1.1, glassMat, W / 2 + 0.03, 1.6, z));
     g.add(box(0.1, 1.3, 1.1, glassMat, -W / 2 - 0.03, 1.6, z));
   });
 
-  // stairs
   for (let j = 0; j < 9; j++) {
     const h = 0.3 * (j + 1);
     g.add(box(1.2, h, 0.3, stepMat, -3, h / 2, -1.35 + j * 0.3));
   }
-  // partition wall and desk
   g.add(box(0.15, H - 0.25, D - 1, partMat, 1, (H - 0.25) / 2, 0));
   g.add(box(1.5, 0.75, 0.8, deskMat, 2.8, 0.375, 0));
 
-  // furniture
   g.add(box(1.6, 0.5, 0.8, fabric, 0, 0.25, -1.6));
   g.add(box(1.6, 0.6, 0.2, fabric, 0, 0.7, -2.0));
   g.add(box(1.8, 2, 0.4, wood, 2.2, 1, -2.2));
   g.add(box(0.5, 0.5, 0.5, fabric, 2.2, 0.25, -0.75));
 
-  // person
   const person = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.CapsuleGeometry(0.2, 0.8, 4, 12),
@@ -335,11 +344,100 @@ document.getElementById("ld").onclick = () => {
   goalPos = new THREE.Vector3().fromArray(v.p);
   goalTarget = new THREE.Vector3().fromArray(v.t);
 };
+document.querySelectorAll("[data-v]").forEach((b) => {
+  b.onclick = () => {
+    if (tourT >= 0) return;
+    const [x, y, z] = b.dataset.v.split(",").map(Number);
+    goalPos = new THREE.Vector3(x, y, z);
+    goalTarget = new THREE.Vector3(0, 5, 0);
+  };
+});
+
+// Floor picking + measuring
+const info = [
+  ["Ground floor", "Reception and lobby"],
+  ["1st floor", "Offices"],
+  ["2nd floor", "Meeting rooms"],
+  ["3rd floor", "Classrooms"],
+  ["4th floor", "Server room and storage"]
+];
+let picked = -1, down = null;
+let measuring = false, pts = [], mline = null;
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const panel = document.getElementById("panel");
+const ms = document.getElementById("ms");
+
+ms.onclick = () => {
+  measuring = !measuring;
+  pts = [];
+  if (mline) { scene.remove(mline); mline = null; }
+  ms.textContent = measuring ? "Stop measuring" : "Measure";
+  panel.innerHTML = measuring ? "Tap point A" : "Tap a floor";
+};
+
+addEventListener("pointerdown", (e) => {
+  down = [e.clientX, e.clientY];
+  if (e.target === r.domElement) goalPos = null; // user takes over the camera
+});
+
+addEventListener("pointerup", (e) => {
+  const d = down;
+  down = null;
+  if (!d || e.target.tagName === "BUTTON") return;
+  if (Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 5) return;
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, cam);
+
+  if (measuring) {
+    const hit = ray.intersectObjects([...floors, ground], true)[0];
+    if (!hit) return;
+    if (pts.length === 2) {
+      pts = [];
+      if (mline) { scene.remove(mline); mline = null; }
+    }
+    pts.push(hit.point.clone());
+    if (pts.length === 1) {
+      panel.innerHTML = "Tap point B";
+    } else {
+      mline = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0xff0000, depthTest: false })
+      );
+      mline.renderOrder = 10;
+      scene.add(mline);
+      const dist = pts[0].distanceTo(pts[1]);
+      const h = Math.abs(pts[0].y - pts[1].y);
+      panel.innerHTML = `<b>${dist.toFixed(2)} m</b><br>Height difference: ${h.toFixed(2)} m`;
+    }
+    return;
+  }
+
+  const hit = ray.intersectObjects(floors, true)[0];
+  let g = hit && hit.object;
+  while (g && !floors.includes(g)) g = g.parent;
+  const i = floors.indexOf(g);
+  picked = i >= 0 && i < FLOORS ? i : -1;
+  panel.innerHTML = picked < 0
+    ? "Tap a floor"
+    : `<b>${info[picked][0]}</b><br>${info[picked][1]}`;
+});
+r.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
+sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+if(mobile){
+  r.shadowMap.type = THREE.BasicShadowMap;
+  clouds.forEach((c, i) => { if (i % 2)c.visible = false;});
+}
+const menuBtns = ["btn", "dn", "see", "tour", "snd", "shot", "sv", "ld", "ms"].map((id) => document.getElementById(id));
+let menuOpen = innerWidth > 600;
+const showMenu = () => menuBtns.forEach((b) => b.style.display = menuOpen ? "" : "none");
+showMenu();
+document.getElementById("menu").onclick = () => {menuOpen =!menuOpen; showMenu();};
+
 
 // Animation loop
 r.setAnimationLoop(() => {
   floors.forEach((g, i) => {
-    const target = g.userData.baseY + (exploded ? i * 2 : 0);
+    const target = g.userData.baseY + (exploded ? i * 2 : 0) + (i === picked ? 0.6 : 0);
     g.position.y += (target - g.position.y) * 0.08;
   });
   scene.background.lerp(night ? nightBg : dayBg, 0.05);
@@ -365,7 +463,6 @@ r.setAnimationLoop(() => {
     if (c.position.x > 60) c.position.x = -60;
   });
 
-  // people walking
   const now = performance.now() / 1000;
   floors.forEach((g) => {
     const p = g.userData.person;
@@ -376,7 +473,6 @@ r.setAnimationLoop(() => {
     p.rotation.y = Math.cos(a) > 0 ? Math.PI / 2 : -Math.PI / 2;
   });
 
-  // sound levels
   if (carGain) {
     const dist = cam.position.distanceTo(car.position);
     carGain.gain.value = Math.max(0, 0.25 - dist * 0.006);
@@ -384,7 +480,6 @@ r.setAnimationLoop(() => {
     windGain.gain.value = night ? 0.06 : 0.12;
   }
 
-  // load view animation
   if (goalPos) {
     cam.position.lerp(goalPos, 0.06);
     controls.target.lerp(goalTarget, 0.06);
