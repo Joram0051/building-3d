@@ -24,6 +24,7 @@
         <button data-v="projects">Projects</button>
         <button data-v="links">Links</button>
         <button id="lamp">Lamp</button>
+        <button data-v="awards">Awards</button>
     </div>
     <div id="info">Tap a poster to open it</div>
 
@@ -283,7 +284,8 @@
             overview: [[0, 5, 10.5], [0, 1.8, -1]],
             desk: [[0, 2.0, -0.4], [0, 1.2, -3.3]],
             projects: [[0, 3.0, 3.6], [0, 2.4, -4]],
-            links: [[-0.8, 2.2, 3.4], [-5, 2.0, 1.8]]
+            links: [[-0.8, 2.2, 3.4], [-5, 2.0, 1.8]],
+            awards: [[0.4, 2.5, 2.3], [4.9, 2.3, 2.3]]
         };
         let goalPos = null, goalTarget = null;
         document.querySelectorAll("[data-v]").forEach((b) => {
@@ -322,6 +324,88 @@
             cam.updateProjectionMatrix();
             r.setSize(innerWidth, innerHeight);
         });
+
+        // Certificates (put your real details here)
+        const CERTS = [
+            ["Certificate 1", "Issuer · 2026"],
+            ["Certificate 2", "Issuer · 2026"]
+        ];
+
+        function cert(title, issuer, z) {
+            const g = new THREE.Group();
+            g.position.set(4.88, 3.05, z);
+            g.rotation.y = -Math.PI / 2;
+            const frame = new THREE.Mesh(
+                new THREE.BoxGeometry(1.4, 1.05, 0.06),
+                new THREE.MeshStandardMaterial({ color: 0x3b2a1a })
+            );
+            frame.castShadow = true;
+            const art = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.24, 0.9),
+                new THREE.MeshBasicMaterial({ map: canvasTex(512, 372, (c, w, h) => {
+                    c.fillStyle = "#f7edd0";
+                    c.fillRect(0, 0, w, h);
+                    c.strokeStyle = "#b8860b";
+                    c.lineWidth = 10;
+                    c.strokeRect(14, 14, w - 28, h - 28);
+                    c.lineWidth = 2;
+                    c.strokeRect(30, 30, w - 60, h - 60);
+                    c.textAlign = "center";
+                    c.fillStyle = "#7a5a10";
+                    c.font = "26px serif";
+                    c.fillText("CERTIFICATE", w / 2, 90);
+                    c.fillStyle = "#1e293b";
+                    c.font = "bold 46px serif";
+                    c.fillText(title, w / 2, 170, w - 80);
+                    c.fillStyle = "#475569";
+                    c.font = "28px serif";
+                    c.fillText(issuer, w / 2, 230, w - 80);
+                    c.fillStyle = "#d4a017";
+                    c.beginPath();
+                    c.arc(w / 2, 300, 28, 0, Math.PI * 2);
+                    c.fill();
+                    c.fillStyle = "#fff6c8";
+                    c.font = "bold 30px serif";
+                    c.fillText("★", w / 2, 311);
+                }) })
+            );
+            art.position.z = 0.035;
+            g.add(frame, art);
+            g.userData = {
+                scale: 1,
+                onOpen: () => { document.getElementById("info").textContent = title + " · " + issuer; }
+            };
+            [frame, art].forEach((m) => { m.userData.group = g; clickables.push(m); });
+            room.add(g);
+            groups.push(g);
+        }
+        CERTS.forEach(([t, s], i) => cert(t, s, 1.5 + i * 1.5));
+
+        // Trophy shelf
+        mk(0.4, 0.06, 3.0, 0x5a3d22, 4.72, 1.9, 2.25);
+        mk(0.3, 0.2, 0.05, 0x3b2a1a, 4.75, 1.7, 1.0);
+        mk(0.3, 0.2, 0.05, 0x3b2a1a, 4.75, 1.7, 3.5);
+
+        function trophy(z, color) {
+            const metal = new THREE.MeshStandardMaterial({ color, metalness: 0.3, roughness: 0.4, emissive: color, emissiveIntensity: 0.15 });
+            mk(0.22, 0.05, 0.22, 0x333333, 4.72, 1.96, z);
+            const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.2, 12), metal);
+            stem.position.set(4.72, 2.11, z);
+            const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.05, 0.24, 20), metal);
+            cup.position.set(4.72, 2.33, z);
+            [-1, 1].forEach((s) => {
+                const h = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.015, 8, 16), metal);
+                h.position.set(4.72, 2.35, z + s * 0.14);
+                h.rotation.y = Math.PI / 2;
+                h.castShadow = true;
+                room.add(h);
+            });
+            stem.castShadow = cup.castShadow = true;
+            room.add(stem, cup);
+        }
+        trophy(1.2, 0xffd700);
+        trophy(2.25, 0xc0c0c0);
+        trophy(3.3, 0xcd7f32);
 
         // Animation
         const clock = new THREE.Clock();
