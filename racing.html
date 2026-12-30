@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>3D Racing</title>
+<style>
+    body{margin:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;font-family:sans-serif}
+    #hud{position:fixed;top:10px;left:10px;color:#fff;background:rgba(0,0,0,.55);padding:10px 14px;border-radius:10px;font-size:15px;line-height:1.5}
+    #hud b{font-size:26px}
+    #msg{position:fixed;top:38%;left:50%;transform:translate(-50%,-50%);color:#fff;background:rgba(0,0,0,.7);padding:18px 24px;border-radius:12px;font-size:20px;text-align:center;display:none}
+    #rs{position:fixed;top:10px;right:10px;padding:9px 12px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:14px}
+    .t{position:fixed;bottom:18px;width:74px;height:74px;border:0;border-radius:50%;background:rgba(255,255,255,.35);color:#fff;font-size:26px;font-weight:bold}
+    #l{left:14px}
+    #rt{left:98px}
+    #g{right:14px;background:rgba(34,197,94,.55)}
+    #b{right:98px;background:rgba(239,68,68,.55)}
+    #map{position: fixed;top: 56px;right: 10px;width: 150px;height: 150px;border-radius: 50%}
+    #snd{position: fixed;top: 10px;right: 104px;padding: 9px 12px;border: 0;border-radius: 8px;background: #2563eb;color: #fff;font-size: 14px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="hud">
+    <b id="spd">0</b> km/h<br>Lap <span id="lap">0</span>/3<br>Position <span id="pos">1</span>/4<br>Time <span id="time">0.00</span> s<br>Best <span id="best">--</span>
+</div>
+<div id="msg"></div>
+<canvas id="map" width="150" height="150"></canvas>
+<button id="snd">Sound: 0n</button>
+<button id="rs">Restart</button>
+<button class="t" id="l">◀</button>
+<button class="t" id="rt">▶</button>
+<button class="t" id="b">⏹</button>
+<button class="t" id="g">🔼</button>
+
+<script type="module">
+import * as THREE from "three";
+
+const LAPS = 3, R_IN = 30, R_OUT = 46, R_MID = 38;
+
+// Scene, camera, renderer
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9ec9ff);
+scene.fog = new THREE.Fog(0x9ec9ff, 60, 160);
+const cam = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 300);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight);
+r.setPixelRatio(Math.min(devicePixelRatio, 2));
+r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 });
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun, sun.target, new THREE.AmbientLight(0xffffff, 0.7));
+
+// Ground and road
+const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(400, 400),
+    new THREE.MeshStandardMaterial({ color: 0x4f9a44 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const road = new THREE.Mesh(
+    new THREE.RingGeometry(R_IN, R_OUT, 96),
+    new THREE.MeshStandardMaterial({ color: 0x3a3a3a })
+);
+road.rotation.x = -Math.PI / 2;
+road.position.y = 0.02;
+road.receiveShadow = true;
+scene.add(road);
+
+// Kerbs and centre line
+const SEG = 72;
+for (let i = 0; i < SEG; i++) {
+    const a = (i / SEG) * Math.PI * 2;
+    const len = (Math.PI * 2 * R_IN) / SEG;
+    const c = i % 2 ? 0xffffff : 0xdd2222;
+    [R_IN - 0.4, R_OUT + 0.4].forEach((rad) => {
+        const k = new THREE.Mesh(
+            new THREE.BoxGeometry(0.9, 0.06, len * (rad / R_IN)),
+            new THREE.MeshStandardMaterial({ color: c })
+        );
+        k.position.set(Math.cos(a) * rad, 0.05, Math.sin(a) * rad);
+        k.rotation.y = -a;
+        scene.add(k);
+    });
+    if (i % 2 === 0) {
+        const d = new THREE.Mesh(
+            new THREE.BoxGeometry(0.3, 0.04, len * 0.8),
+            new THREE.MeshStandardMaterial({ color: 0xffffff })
+        );
+        d.position.set(Math.cos(a) * R_MID, 0.05, Math.sin(a) * R_MID);
+        d.rotation.y = -a;
+        scene.add(d);
+    }
+}
+
+// Start line
+const checker = document.createElement("canvas");
+checker.width = 128;
+checker.height = 16;
+const cg = checker.getContext("2d");
+for (let cx = 0; cx < 16; cx++) {
+    for (let cy = 0; cy < 2; cy++) {
+        cg.fillStyle = (cx + cy) % 2 ? "#fff" : "#111";
+        cg.fillRect(cx * 8, cy * 8, 8, 8);
+    }
+}
+const startLine = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 1.6),
+    new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(checker) })
+);
+startLine.rotation.x = -Math.PI / 2;
+startLine.position.set(R_MID, 0.06, 0);
+scene.add(startLine);
+
+// Trees
+function tree(x, z, s) {
+    const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.3 * s, 0.4 * s, 2 * s, 8),
+        new THREE.MeshStandardMaterial({ color: 0x6b4a2b })
+    );
+    trunk.position.set(x, s, z);
+    const crown = new THREE.Mesh(
+        new THREE.ConeGeometry(1.6 * s, 4 * s, 10),
+        new THREE.MeshStandardMaterial({ color: 0x2e7d32 })
+    );
+    crown.position.set(x, 4 * s, z);
+    trunk.castShadow = crown.castShadow = true;
+    scene.add(trunk, crown);
+}
+for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2 + Math.sin(i * 12.9898) * 0.08;
+    const rad = 54 + Math.abs(Math.sin(i * 78.233)) * 12;
+    tree(Math.cos(a) * rad, Math.sin(a) * rad, 0.8 + (i % 3) * 0.2);
+}
+for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const rad = 8 + (i % 3) * 6;
+    tree(Math.cos(a) * rad, Math.sin(a) * rad, 0.8 + (i % 2) * 0.3);
+}
+
+// Car
+const car = new THREE.Group();
+function part(w, h, d, color, x, y, z) {
+    const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color })
+    );
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    car.add(m);
+    return m;
+}
+part(1.8, 0.5, 4, 0xd32f2f, 0, 0.55, 0);
+part(1.5, 0.45, 1.9, 0xb71c1c, 0, 1.0, -0.3);
+part(1.4, 0.3, 0.05, 0x9fd8ff, 0, 1.0, 0.66);
+part(1.9, 0.08, 0.5, 0x111111, 0, 1.0, -1.9);
+[[-0.95, 1.3], [0.95, 1.3], [-0.95, -1.3], [0.95, -1.3]].forEach(([x, z]) => {
+    const w = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.4, 0.4, 0.3, 18),
+        new THREE.MeshStandardMaterial({ color: 0x111111 })
+    );
+    w.rotation.z = Math.PI / 2;
+    w.position.set(x, 0.4, z);
+    w.castShadow = true;
+    car.add(w);
+});
+part(0.4, 0.15, 0.05, 0xfff2a8, -0.55, 0.6, 2.0);
+part(0.4, 0.15, 0.05, 0xfff2a8, 0.55, 0.6, 2.0);
+scene.add(car);
+
+// AI opponents
+let go = false;
+const START = [-0.05, -0.07, -0.03];
+const ai = [0x1976d2, 0x2e7d32, 0xf9a825].map((col, i) => {
+    const m = car.clone();
+    m.traverse((o) => { if (o.isMesh) o.material = o.material.clone(); });
+    m.children[0].material.color.set(col);
+    m.children[1].material.color.set(new THREE.Color(col).multiplyScalar(0.7));
+    scene.add(m);
+    return { m, lane: [33, 35.5, 41][i], speed: [30, 33, 36][i], total: START[i], t: i * 2, x: 0, z: 0 };
+});
+
+function resetAI() {
+    ai.forEach((c, i) => { c.total = START[i]; c.t = i * 2; });
+}
+
+function updateAI(dt) {
+    ai.forEach((c) => {
+        if (go) {
+            c.t += dt;
+            let sp = c.speed + Math.sin(c.t * 0.7) * 2;
+            const gap = c.total - maxTotal;
+            sp *= gap > 0.35 ? 0.9 : gap < -0.35 ? 1.06 : 1;
+            c.total += (sp / c.lane) * dt;
+        }
+        c.x = Math.cos(c.total) * c.lane;
+        c.z = Math.sin(c.total) * c.lane;
+        c.m.position.set(c.x, 0, c.z);
+        c.m.rotation.y = -c.total;
+    });
+}
+
+const rank = () => 1 + ai.filter((c) => c.total > maxTotal).length;
+
+// Game state
+let x, z, h, v, total, maxTotal, lapsDone, started, lapStart, best, finished, prevA, now = 0;
+const $ = (id) => document.getElementById(id);
+
+function show(html, ms) {
+    const m = $("msg");
+    m.innerHTML = html;
+    m.style.display = "block";
+    const shown = m.innerHTML;
+    if (ms) setTimeout(() => { if (m.innerHTML === shown) m.style.display = "none"; }, ms);
+}
+
+function reset() {
+    go = false;
+    resetAI();
+    const a0 = -0.12;
+    x = Math.cos(a0) * R_MID;
+    z = Math.sin(a0) * R_MID;
+    h = -a0;
+    v = 0;
+    total = a0;
+    maxTotal = a0;
+    prevA = a0;
+    lapsDone = 0;
+    started = false;
+    finished = false;
+    lapStart = 0;
+    show("Hold 🔼 or press W / ⬆ to start.<br>Cross the line to begin the clock.");
+}
+$("rs").onclick = () => { reset(); $("rs").blur(); };
+
+// Controls
+const keys = {}, touch = {};
+addEventListener("keydown", (e) => {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key.startsWith("Arrow")) e.preventDefault();
+});
+addEventListener("keyup", (e) => (keys[e.key.toLowerCase()] = false));
+[["l", "left"], ["rt", "right"], ["g", "gas"], ["b", "brake"]].forEach(([id, k]) => {
+    const b = $(id);
+    b.onpointerdown = (e) => { e.preventDefault(); touch[k] = true; };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = () => (touch[k] = false);
+    b.oncontextmenu = (e) => e.preventDefault();
+});
+
+addEventListener("resize", () => {
+    cam.aspect = innerWidth / innerHeight;
+    cam.updateProjectionMatrix();
+    r.setSize(innerWidth, innerHeight);
+});
+
+//Sound
+let ac, eng, engG, noiseG, soundON = true;
+function startAudio() {
+    if (ac) return;
+    ac = new AudioContext();
+    eng = ac.createOscillator();
+    eng.type = "sawtooth";
+    const lp = ac.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 500;
+    engG = ac.createGain();
+    engG.gain.value = 0;
+
+    eng.connect(lp).connect(engG).connect(ac.destination);
+    eng.start();
+
+    const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const ns = ac.createBufferSource();
+    ns.buffer = buf;
+    ns.loop = true;
+    const bp = ac.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 900;
+    noiseG = ac.createGain();
+    noiseG.gain.value = 0;
+
+    ns.connect(bp).connect(noiseG).connect(ac.destination);
+    ns.start();
+}
+const unlock = (e) => { if (!(e.target && e.target.id === "snd")) startAudio(); };
+addEventListener("pointerdown", unlock);
+addEventListener("keydown", unlock);
+$("snd").onclick = () => {
+    if (!ac) { startAudio(); soundON = true; }
+    else { soundOn =!soundOn; soundOn ? ac.resume() : ac.suspend(); }
+    $("snd").textContent = soundOn ? "Sound: on" : "Sound: off";
+};
+
+const map = $("map"), mg = map.getContext("2d");
+function drawMap() {
+    const S = map.width, c = S / 2, k = c / 52;
+    mg.clearRect(0, 0, S, S);
+    mg.fillStyle = "rgba(0, 0, 0,.45)";
+    mg.beginPath(); 
+    mg.arc(c, c, c, 0, 6.283); 
+    mg.fill();
+    mg.strokeStyle = "#777";
+    mg.lineWidth = (R_OUT - R_IN) * k;
+    mg.beginPath(); 
+    mg.arc(c, c, R_MID * k, 0, 6.283);
+    mg.stroke();
+    mg.fillStyle = "#fff";
+    mg.fillRect(c + R_IN * k, c - 1.5, (R_OUT - R_IN) * k, 3);
+    const dot = (px, pz, col, rad) => {
+        mg.fillStyle = col;
+        mg.beginPath();
+        mg.arc(c + px * k, c + pz * k, rad, 0, 6.283);
+        mg.fill();
+    };
+    ai.forEach((a) => dot(a.x, a.z, "#" + a.m.children[0].material.color.getHexString(), 4));
+    dot(x, z, "#ff3030", 5.5);
+}
+
+reset();
+const clock = new THREE.Clock();
+
+// Game loop
+r.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    now += dt;
+
+    const gas = keys.w || keys.arrowup || touch.gas;
+    const brake = keys.s || keys.arrowdown || touch.brake;
+    const steer = ((keys.a || keys.arrowleft || touch.left) ? 1 : 0) - ((keys.d || keys.arrowright || touch.right) ? 1 : 0);
+    if (gas && !started) $("msg").style.display = "none";
+    if (gas) go = true;
+
+    const rad = Math.hypot(x, z);
+    const off = rad < R_IN + 0.8 || rad > R_OUT - 0.8;
+    const maxV = off ? 12 : 42;
+
+    if (gas) v += 22 * dt;
+    else if (brake) v -= (v > 0 ? 40 : 14) * dt;
+    else v -= Math.sign(v) * Math.min(Math.abs(v), 8 * dt);
+    if (off) v -= Math.sign(v) * Math.min(Math.abs(v), 10 * dt);
+    if (v > maxV) v -= 30 * dt;
+    v = Math.max(-10, Math.min(v, 42));
+    h += steer * 1.8 * dt * Math.max(-1, Math.min(1, v / 8));
+    x += Math.sin(h) * v * dt;
+    z += Math.cos(h) * v * dt;
+
+    const rr = Math.hypot(x, z);
+    if (rr > 75) { x *= 75 / rr; z *= 75 / rr; v *= 0.9; }
+
+    updateAI(dt);
+    ai.forEach((c) => {
+        const dx = x - c.x, dz = z - c.z, dist = Math.hypot(dx, dz);
+        if (dist < 2.2 && dist > 0.001) {
+            x += (dx / dist) * (2.2 - dist);
+            z += (dz / dist) * (2.2 - dist);
+            v *= 0.97;
+        }
+    });
+    car.position.set(x, 0, z);
+    car.rotation.y = h;
+    car.rotation.z = -steer * Math.min(Math.abs(v), 40) * 0.003;
+
+    // Lap counting
+    const a = Math.atan2(z, x);
+    let d = a - prevA;
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    prevA = a;
+    total += d;
+    if (total > maxTotal) maxTotal = total;
+    if (!started && maxTotal >= 0) { started = true; lapStart = now; }
+    const done = Math.max(0, Math.floor(maxTotal / (Math.PI * 2)));
+    if (started && done > lapsDone && !finished) {
+        const t = now - lapStart;
+        lapStart = now;
+        lapsDone = done;
+        if (best === undefined || t < best) best = t;
+        if (lapsDone >= LAPS) {
+            finished = true;
+            const place = rank();
+            $("pos").textContent = place;
+            show(`🏁 You finished ${place}${["st", "nd", "rd"][place - 1] || "th"}!<br>Last lap ${t.toFixed(2)} s<br>Best lap ${best.toFixed(2)} s<br><small>Press Restart</small>`);
+        } else {
+            show(`Lap ${lapsDone} done: ${t.toFixed(2)} s`, 2000);
+        }
+    }
+
+    if (engG) {
+        const sp = Math.abs(v);
+        eng.frequency.value = 55 + sp * 4.5 + (gas ? 15 : 0);
+        engG.gain.value = 0.12 + (gas ? 0.08 : 0);
+        noiseG.gain.value = off && sp > 3 ? Math.min(0.25, sp * 0.012) : (steer !== 0 && sp > 25 ? 0.04 : 0);
+    }
+    drawMap();
+
+    // HUD
+    if (!finished) $("pos").textContent = rank();
+    $("spd").textContent = Math.round(Math.abs(v) * 3.6);
+    $("lap").textContent = Math.min(lapsDone + (started && !finished ? 1 : 0), LAPS);
+    $("time").textContent = started && !finished ? (now - lapStart).toFixed(2) : "0.00";
+    $("best").textContent = best === undefined ? "--" : best.toFixed(2) + " s";
+
+    // Camera and sun follow the car
+    const fx = Math.sin(h), fz = Math.cos(h);
+    const want = new THREE.Vector3(x - fx * 9, 4.5, z - fz * 9);
+    cam.position.lerp(want, 1 - Math.exp(-5 * dt));
+    cam.lookAt(x + fx * 4, 1, z + fz * 4);
+
+    sun.position.set(x + 15, 25, z + 12);
+    sun.target.position.set(x, 0, z);
+    r.render(scene, cam);
+});
+</script>
+</body>
+</html>

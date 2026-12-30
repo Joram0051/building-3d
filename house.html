@@ -28,6 +28,7 @@
     <button id="walk">Walk</button>
     <button id="dn">Night</button>
     <button id="dr">Open doors</button>
+    <button id="tvb">TV on</button>
     <input type="color" id="col" value="#ffffff">
     <button id="sc">Save colours</button>
     <button id="rc">Reset colours</button>
@@ -167,7 +168,22 @@ mk(2.2, 0.5, 0.9, 0x3b5b92, -4, 0, 2.9);
 mk(2.2, 0.5, 0.2, 0x3b5b92, -4, 0.5, 3.25);
 mk(1.0, 0.4, 0.6, wood, -4, 0, 1.6);
 mk(1.6, 0.5, 0.4, wood, -4, 0, 0.35);
-mk(1.2, 0.7, 0.08, 0x111111, -4, 0.5, 0.35);
+
+// TV (plays tv.mp4)
+const tvBody = mk(1.2, 0.7, 0.08, 0x111111, -4, 0.5, 0.35);
+const video = document.createElement("video");
+video.src = "tv.mp4";
+video.loop = true;
+video.playsInline = true;
+video.preload = "auto";
+const tvTex = new THREE.VideoTexture(video);
+tvTex.colorSpace = THREE.SRGBColorSpace;
+const tvScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.1, 0.6),
+    new THREE.MeshBasicMaterial({ map: tvTex, color: 0x000000 })
+);
+tvScreen.position.set(-4, 0.85, 0.392);
+house.add(tvScreen);
 
 // Kitchen
 mk(2.2, 0.9, 0.6, 0xcccccc, -0.8, 0, 0.4);
@@ -322,18 +338,42 @@ document.querySelectorAll("[data-v]").forEach((b) => {
 });
 controls.addEventListener("start", () => { goalPos = null; });
 
-// Tap: open doors, name rooms, pick colour
+// Tap: TV, open doors, name rooms, pick colour
 const info = document.getElementById("info");
 const col = document.getElementById("col");
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
 const doorMeshes = doors.map((p) => p.children[0]);
 let down = null, outline = null, sel = null;
+
+const tvBtn = document.getElementById("tvb");
+function toggleTV() {
+    if (video.paused) {
+        video.play().then(() => {
+            tvScreen.material.color.set(0xffffff);
+            tvBtn.textContent = "TV off";
+            info.textContent = "TV on";
+        }).catch(() => (info.textContent = "Can't play tv.mp4"));
+    } else {
+        video.pause();
+        tvScreen.material.color.set(0x000000);
+        tvBtn.textContent = "TV on";
+        info.textContent = "TV off";
+    }
+}
+tvBtn.onclick = toggleTV;
+
 addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
 addEventListener("pointerup", (e) => {
     if (!down || e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
     if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
     mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     ray.setFromCamera(mouse, cam);
+
+    const first = ray.intersectObjects(house.children, true).find((h) => h.object.visible);
+    if (first && (first.object === tvScreen || first.object === tvBody)) {
+        toggleTV();
+        return;
+    }
 
     const doorHit = ray.intersectObjects(doorMeshes)[0];
     if (doorHit) {
@@ -383,15 +423,15 @@ drBtn.onclick = () => {
 const paintable = [];
 house.traverse((o) => {
     if (o.isMesh && o.material.color && !o.material.map)
-    paintable.push(o);
+        paintable.push(o);
 });
 const defaults = paintable.map((o) => o.material.color.getHex());
 function loadColours() {
     try {
         const saved = JSON.parse(localStorage.getItem("houseColours"));
         if (saved && saved.length === paintable.length)
-           paintable.forEach((o, i) => o.material.color.setHex(saved[i]));
-    } catch(e) {}
+            paintable.forEach((o, i) => o.material.color.setHex(saved[i]));
+    } catch (e) {}
 }
 
 document.getElementById("sc").onclick = () => {
@@ -399,17 +439,14 @@ document.getElementById("sc").onclick = () => {
         localStorage.setItem("houseColours", JSON.stringify(paintable.map((o) => o.material.color.getHex())));
         const b = document.getElementById("sc");
         b.textContent = "Saved ☑";
-        setTimeout(() => 
-    (b.textContent = "Save colours"), 1200);
+        setTimeout(() => (b.textContent = "Save colours"), 1200);
     } catch (e) {}
 };
 
 document.getElementById("rc").onclick = () => {
     paintable.forEach((o, i) => o.material.color.setHex(defaults[i]));
-    try 
-    { localStorage.removeItem("houseColours"); }
+    try { localStorage.removeItem("houseColours"); }
     catch (e) {}
-
 };
 
 loadColours();
